@@ -10,7 +10,9 @@
     "dev:convex": "convex dev",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "check": "npm run typecheck && npm run lint && npm test"
+    "check": "npm run typecheck && npm run lint && npm test",
+    "test:e2e": "playwright test",
+    "screenshots": "SCREENSHOTS=1 playwright test e2e/screenshots.spec.ts"
   },
   "dependencies": {
     "@clerk/nextjs": "^7.15.1",
@@ -20,6 +22,8 @@
     "react-dom": "19.3.1"
   },
   "devDependencies": {
+    "@clerk/testing": "^2.3.20",
+    "@playwright/test": "^1.65.2",
     "@tailwindcss/turbopack": "4.3.3",
     "@types/node": "^22.20.8",
     "@types/react": "^19",
