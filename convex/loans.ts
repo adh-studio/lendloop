@@ -3,7 +3,7 @@ import type { Doc, Id } from "./_generated/dataModel";
 import { mutation, query, type MutationCtx, type QueryCtx } from "./_generated/server";
 import { forbidden, invalid, notFound, requireAdmin, requireUser } from "./lib/auth";
 import { LIMITS } from "./lib/constants";
-import { assertIsoDate, findOverlap, todayIso, validateRequestedRange } from "./lib/dates";
+import { assertIsoDate, findOverlap, occupiedRange, todayIso, validateRequestedRange } from "./lib/dates";
 import {
   canCancelLoan,
   canDecideLoan,
@@ -21,6 +21,12 @@ async function loansForTool(ctx: QueryCtx, toolId: Id<"tools">, status: LoanStat
     .query("loans")
     .withIndex("by_tool_status", (q) => q.eq("toolId", toolId).eq("status", status))
     .take(200);
+}
+
+/** Approved loans for a tool as the ranges they really occupy (overdue = until returned). */
+async function occupied(ctx: QueryCtx, toolId: Id<"tools">) {
+  const today = todayIso();
+  return (await loansForTool(ctx, toolId, "approved")).map((loan) => occupiedRange(loan, today));
 }
 
 async function loadLoan(ctx: MutationCtx, loanId: Id<"loans">) {
@@ -66,8 +72,8 @@ export const request = mutation({
       throw invalid(`Message must be at most ${LIMITS.messageMax} characters.`);
     }
 
-    if (findOverlap(range, await loansForTool(ctx, tool._id, "approved"))) {
-      throw invalid("Those dates overlap an approved loan for this tool.");
+    if (findOverlap(range, await occupied(ctx, tool._id))) {
+      throw invalid("Those dates overlap an approved loan, or the tool has not been returned yet.");
     }
     const myPending = (await loansForTool(ctx, tool._id, "pending")).filter(
       (loan) => loan.borrowerId === me._id,
@@ -105,8 +111,8 @@ export const approve = mutation({
     if (!canDecideLoan(me, loan)) throw forbidden();
 
     // Re-check at approval time: another request may have been approved since.
-    if (findOverlap(loan, await loansForTool(ctx, loan.toolId, "approved"))) {
-      throw invalid("These dates now overlap another approved loan. Decline this request instead.");
+    if (findOverlap(loan, await occupied(ctx, loan.toolId))) {
+      throw invalid("These dates overlap another loan, or the tool has not come back yet. Decline or wait.");
     }
     await transition(ctx, loan, "approved", { decidedAt: Date.now() });
 

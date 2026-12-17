@@ -33,6 +33,16 @@ export function rangesOverlap(a: DateRange, b: DateRange): boolean {
   return a.startDate <= b.endDate && b.startDate <= a.endDate;
 }
 
+/**
+ * An approved loan whose end date has passed is still occupying the tool
+ * until the lender marks it returned, so it blocks every later date too.
+ */
+export const UNTIL_RETURNED = "9999-12-31";
+
+export function occupiedRange(loan: DateRange, today: string): DateRange {
+  return loan.endDate < today ? { startDate: loan.startDate, endDate: UNTIL_RETURNED } : loan;
+}
+
 export function findOverlap<T extends DateRange>(range: DateRange, others: T[]): T | undefined {
   return others.find((other) => rangesOverlap(range, other));
 }

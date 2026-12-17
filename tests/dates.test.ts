@@ -1,6 +1,13 @@
 import { describe, expect, it } from "vitest";
 import { computeAvailability } from "@/convex/lib/availability";
-import { findOverlap, isIsoDate, rangesOverlap, validateRequestedRange } from "@/convex/lib/dates";
+import {
+  findOverlap,
+  isIsoDate,
+  occupiedRange,
+  rangesOverlap,
+  UNTIL_RETURNED,
+  validateRequestedRange,
+} from "@/convex/lib/dates";
 
 const r = (startDate: string, endDate: string) => ({ startDate, endDate });
 
@@ -22,6 +29,18 @@ describe("rangesOverlap (inclusive)", () => {
     const loans = [r("2026-12-01", "2026-12-02"), r("2026-12-10", "2026-12-12")];
     expect(findOverlap(r("2026-12-11", "2026-12-15"), loans)).toEqual(loans[1]);
     expect(findOverlap(r("2026-12-03", "2026-12-09"), loans)).toBeUndefined();
+  });
+});
+
+describe("occupiedRange", () => {
+  const today = "2026-12-17";
+  it("keeps current and future loans as they are", () => {
+    expect(occupiedRange(r("2026-12-15", "2026-12-20"), today)).toEqual(r("2026-12-15", "2026-12-20"));
+  });
+  it("extends an overdue, unreturned loan until it is returned", () => {
+    const overdue = occupiedRange(r("2026-12-01", "2026-12-10"), today);
+    expect(overdue.endDate).toBe(UNTIL_RETURNED);
+    expect(rangesOverlap(overdue, r("2026-12-18", "2026-12-20"))).toBe(true);
   });
 });
 
