@@ -4,7 +4,7 @@ import { mutation, query, type MutationCtx, type QueryCtx } from "./_generated/s
 import { forbidden, invalid, notFound, requireUser } from "./lib/auth";
 import { computeAvailability } from "./lib/availability";
 import { LIMITS } from "./lib/constants";
-import { assertIsoDate } from "./lib/dates";
+import { assertIsoDate, occupiedRange } from "./lib/dates";
 import { canEditTool, canRemoveTool } from "./lib/policy";
 import { enqueueLoanEvent } from "./notifications";
 import { category, condition } from "./schema";
@@ -36,7 +36,15 @@ async function approvedLoans(ctx: QueryCtx, toolId: Id<"tools">) {
 }
 
 async function withAvailability(ctx: QueryCtx, tool: Doc<"tools">, today: string) {
-  return computeAvailability(await approvedLoans(ctx, tool._id), today);
+  const approved = await approvedLoans(ctx, tool._id);
+  return {
+    availability: computeAvailability(approved, today),
+    // Ranges the borrow calendar greys out. Dates only: never who borrowed.
+    booked: approved
+      .map((loan) => occupiedRange(loan, today))
+      .filter((range) => range.endDate >= today)
+      .map(({ startDate, endDate }) => ({ startDate, endDate })),
+  };
 }
 
 /**
@@ -77,7 +85,14 @@ export const list = query({
 
     return Promise.all(
       tools.map(async (tool) => {
-        const owner = await ctx.db.get(tool.ownerId);
+        const [owner, slots, pending] = await Promise.all([
+          ctx.db.get(tool.ownerId),
+          withAvailability(ctx, tool, args.today),
+          ctx.db
+            .query("loans")
+            .withIndex("by_tool_status", (q) => q.eq("toolId", tool._id).eq("status", "pending"))
+            .take(50),
+        ]);
         return {
           _id: tool._id,
           name: tool.name,
@@ -86,7 +101,11 @@ export const list = query({
           description: tool.description,
           isMine: tool.ownerId === me._id,
           owner: { displayName: owner?.displayName ?? "Neighbor", trustedLender: !!owner?.trustedLender },
-          availability: await withAvailability(ctx, tool, args.today),
+          ...slots,
+          // The viewer's own pending requests, so the UI can say "you already asked".
+          myPending: pending
+            .filter((loan) => loan.borrowerId === me._id)
+            .map(({ startDate, endDate }) => ({ startDate, endDate })),
         };
       }),
     );
@@ -112,7 +131,13 @@ export const mine = query({
           category: tool.category,
           condition: tool.condition,
           description: tool.description,
-          availability: await withAvailability(ctx, tool, today),
+          ...(await withAvailability(ctx, tool, today)),
+          pendingRequests: (
+            await ctx.db
+              .query("loans")
+              .withIndex("by_tool_status", (q) => q.eq("toolId", tool._id).eq("status", "pending"))
+              .take(50)
+          ).length,
         })),
     );
   },

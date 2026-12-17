@@ -194,3 +194,14 @@ export const retryDelivery = mutation({
     await ctx.scheduler.runAfter(0, internal.notifications.deliver, { deliveryId });
   },
 });
+
+/** Admins clear an n8n error once it has been looked at. */
+export const dismissWorkflowError = mutation({
+  args: { errorId: v.id("automationErrors") },
+  handler: async (ctx, { errorId }) => {
+    await requireAdmin(ctx);
+    const row = await ctx.db.get(errorId);
+    if (!row) throw notFound("Error");
+    await ctx.db.delete(errorId);
+  },
+});

@@ -2,7 +2,8 @@ import { describe, expect, it } from "vitest";
 import { buildLoanEventPayload, loanEventId, recipientRole } from "@/convex/lib/events";
 import { CLAIM_LEASE_MS, decideWrite } from "@/convex/lib/idempotency";
 import { backoffMs, isRetryableStatus, MAX_DELIVERY_ATTEMPTS } from "@/convex/lib/retry";
-import { activityLabel, timeAgo } from "@/lib/format";
+import { buildTimeline, notifiedStatus } from "@/convex/lib/timeline";
+import { timeAgo, timelineSentence, timelineText } from "@/lib/format";
 
 describe("idempotent write-backs", () => {
   const now = 1_000_000_000;
@@ -77,16 +78,50 @@ describe("delivery retries", () => {
   });
 });
 
-describe("activity labels", () => {
+describe("activity timeline", () => {
   const now = Date.UTC(2026, 11, 17, 12);
+  const hour = 3_600_000;
+
   it("formats relative times", () => {
     expect(timeAgo(now - 30_000, now)).toBe("just now");
     expect(timeAgo(now - 5 * 60_000, now)).toBe("5 min ago");
     expect(timeAgo(now - 2 * 86_400_000, now)).toBe("2 days ago");
   });
-  it("says 'Reminder sent 2 days ago'", () => {
-    expect(activityLabel({ kind: "overdue_reminder", status: "sent", at: now - 2 * 86_400_000 }, now)).toBe(
-      "Reminder sent 2 days ago",
+
+  it("says 'Overdue reminder sent to borrower 2 days ago'", () => {
+    expect(timelineSentence({ type: "reminder", state: "sent", at: now - 2 * 86_400_000 }, now)).toBe(
+      "Overdue reminder sent to borrower 2 days ago",
     );
+  });
+
+  it("reads the loan status out of a notify idempotency key", () => {
+    expect(notifiedStatus("notify:loan:abc:approved")).toBe("approved");
+    expect(notifiedStatus("reminder:abc:2026-12-17")).toBeNull();
+  });
+
+  it("orders status changes, n8n write-backs and unconfirmed deliveries", () => {
+    const items = buildTimeline(
+      { status: "approved", requestedAt: now - 5 * hour, decidedAt: now - 3 * hour },
+      [
+        { eventId: "loan:l1:pending", loanStatus: "pending", status: "delivered", at: now - 5 * hour },
+        { eventId: "loan:l1:approved", loanStatus: "approved", status: "pending", at: now - 3 * hour },
+      ],
+      [{ idempotencyKey: "notify:loan:l1:pending", kind: "request_notification", status: "sent", at: now - 4 * hour }],
+    );
+    expect(items.map((i) => timelineText(i).text)).toEqual([
+      "Request sent",
+      "Lender notified of the request",
+      "Approved by the lender",
+      "Borrower notification queued",
+    ]);
+  });
+
+  it("flags a delivery that never reached n8n", () => {
+    const items = buildTimeline(
+      { status: "pending", requestedAt: now },
+      [{ eventId: "loan:l1:pending", loanStatus: "pending", status: "failed", at: now }],
+      [],
+    );
+    expect(timelineText(items[1])).toEqual({ text: "Lender notification not delivered yet", tone: "error" });
   });
 });

@@ -19,6 +19,7 @@ import type * as lib_hmac from "../lib/hmac.js";
 import type * as lib_idempotency from "../lib/idempotency.js";
 import type * as lib_policy from "../lib/policy.js";
 import type * as lib_retry from "../lib/retry.js";
+import type * as lib_timeline from "../lib/timeline.js";
 import type * as loans from "../loans.js";
 import type * as notifications from "../notifications.js";
 import type * as seed from "../seed.js";
@@ -43,6 +44,7 @@ declare const fullApi: ApiFromModules<{
   "lib/idempotency": typeof lib_idempotency;
   "lib/policy": typeof lib_policy;
   "lib/retry": typeof lib_retry;
+  "lib/timeline": typeof lib_timeline;
   loans: typeof loans;
   notifications: typeof notifications;
   seed: typeof seed;

@@ -1,9 +1,9 @@
 import { v } from "convex/values";
 import type { Doc, Id } from "./_generated/dataModel";
 import { mutation, query, type MutationCtx, type QueryCtx } from "./_generated/server";
-import { forbidden, invalid, notFound, requireAdmin, requireUser } from "./lib/auth";
+import { forbidden, getCurrentUser, invalid, notFound, requireAdmin, requireUser } from "./lib/auth";
 import { LIMITS } from "./lib/constants";
-import { assertIsoDate, findOverlap, occupiedRange, todayIso, validateRequestedRange } from "./lib/dates";
+import { assertIsoDate, daysBetween, findOverlap, occupiedRange, todayIso, validateRequestedRange } from "./lib/dates";
 import {
   canCancelLoan,
   canDecideLoan,
@@ -13,6 +13,7 @@ import {
   type LoanStatus,
 } from "./lib/policy";
 import { enqueueLoanEvent } from "./notifications";
+import { buildTimeline } from "./lib/timeline";
 
 const MAX_OPEN_REQUESTS_PER_USER = 10;
 
@@ -157,9 +158,9 @@ export const markReturned = mutation({
   },
 });
 
-/** Shapes a loan for the UI with names and its automation activity. */
+/** Shapes a loan for the UI with names and its automation timeline. */
 async function present(ctx: QueryCtx, loan: Doc<"loans">, viewerId: Id<"users">, today: string) {
-  const [tool, owner, borrower, activity] = await Promise.all([
+  const [tool, owner, borrower, events, deliveries] = await Promise.all([
     ctx.db.get(loan.toolId),
     ctx.db.get(loan.ownerId),
     ctx.db.get(loan.borrowerId),
@@ -167,27 +168,34 @@ async function present(ctx: QueryCtx, loan: Doc<"loans">, viewerId: Id<"users">,
       .query("automationEvents")
       .withIndex("by_loan", (q) => q.eq("loanId", loan._id))
       .order("desc")
-      .take(5),
+      .take(20),
+    ctx.db
+      .query("webhookDeliveries")
+      .withIndex("by_loan", (q) => q.eq("loanId", loan._id))
+      .take(10),
   ]);
+  const requestedAt = loan.requestedAt ?? loan._creationTime;
   return {
     _id: loan._id,
     toolName: tool?.name ?? "Removed tool",
     toolCategory: tool?.category,
+    toolRemoved: !tool || tool.removed,
     startDate: loan.startDate,
     endDate: loan.endDate,
     status: loan.status,
     message: loan.message,
-    createdAt: loan._creationTime,
+    createdAt: requestedAt,
     overdue: loan.status === "approved" && loan.endDate < today,
+    daysOverdue: loan.status === "approved" && loan.endDate < today ? daysBetween(loan.endDate, today) : 0,
     owner: { displayName: owner?.displayName ?? "Neighbor", trustedLender: !!owner?.trustedLender },
     borrower: { displayName: borrower?.displayName ?? "Neighbor" },
     isOwner: viewerId === loan.ownerId,
     isBorrower: viewerId === loan.borrowerId,
-    activity: activity.map((event) => ({
-      kind: event.kind,
-      status: event.status,
-      at: event.updatedAt,
-    })),
+    timeline: buildTimeline(
+      { status: loan.status, requestedAt, decidedAt: loan.decidedAt, returnedAt: loan.returnedAt },
+      deliveries.map((d) => ({ eventId: d.eventId, loanStatus: d.loanStatus, status: d.status, at: d._creationTime })),
+      events.map((e) => ({ idempotencyKey: e.idempotencyKey, kind: e.kind, status: e.status, at: e.updatedAt })),
+    ),
   };
 }
 
@@ -230,5 +238,28 @@ export const listAll = query({
     const admin = await requireAdmin(ctx);
     const loans = await ctx.db.query("loans").order("desc").take(200);
     return Promise.all(loans.map((loan) => present(ctx, loan, admin._id, today)));
+  },
+});
+
+/**
+ * Small numbers for the navigation badges. Capped reads: a badge shows "99+"
+ * past the cap, so an exact count is never needed here.
+ */
+export const navCounts = query({
+  args: {},
+  handler: async (ctx) => {
+    const me = await getCurrentUser(ctx);
+    if (!me) return { incomingPending: 0, myPending: 0 };
+    const [incoming, mine] = await Promise.all([
+      ctx.db
+        .query("loans")
+        .withIndex("by_owner_status", (q) => q.eq("ownerId", me._id).eq("status", "pending"))
+        .take(100),
+      ctx.db
+        .query("loans")
+        .withIndex("by_borrower_status", (q) => q.eq("borrowerId", me._id).eq("status", "pending"))
+        .take(100),
+    ]);
+    return { incomingPending: incoming.length, myPending: mine.length };
   },
 });

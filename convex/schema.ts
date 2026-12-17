@@ -68,11 +68,14 @@ export default defineSchema({
     endDate: v.string(),
     status: loanStatus,
     message: v.optional(v.string()),
+    // Set by the seed to backdate demo requests; real requests use _creationTime.
+    requestedAt: v.optional(v.number()),
     decidedAt: v.optional(v.number()),
     returnedAt: v.optional(v.number()),
   })
     .index("by_tool_status", ["toolId", "status"])
     .index("by_owner", ["ownerId"])
+    .index("by_owner_status", ["ownerId", "status"])
     .index("by_borrower", ["borrowerId"])
     .index("by_borrower_status", ["borrowerId", "status"])
     .index("by_status_end", ["status", "endDate"]),
@@ -96,7 +99,8 @@ export default defineSchema({
     deliveredAt: v.optional(v.number()),
   })
     .index("by_event", ["eventId"])
-    .index("by_status", ["status"]),
+    .index("by_status", ["status"])
+    .index("by_loan", ["loanId"]),
 
   // Write-backs from n8n, keyed by an idempotency key so retries never duplicate.
   automationEvents: defineTable({
