@@ -122,6 +122,11 @@ Keep this running: it pushes functions and regenerates types on every change.
 
 1. In the Clerk dashboard, create an application and copy the keys into `.env.local` (`NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY`, `CLERK_SECRET_KEY`).
 2. Activate the Convex integration (Clerk dashboard, Integrations, Convex), or create a JWT template named `convex`. Copy the **Frontend API URL** (looks like `https://xxx.clerk.accounts.dev`).
+   Then in **Sessions, Customize session token**, add the two claims the app reads (the managed `aud` claim stays):
+   ```json
+   { "email": "{{user.primary_email_address}}", "given_name": "{{user.first_name}}" }
+   ```
+   Without them users still sign in, but have no email for notifications and show as "Neighbor".
 3. Give it to Convex:
 
 ```bash
@@ -139,6 +144,8 @@ Sign in once, then make yourself admin:
 
 ```bash
 npx convex run users:setRole '{"email":"you@example.com","role":"admin"}'
+# or, by Clerk user id (works even without the email claim):
+npx convex run users:setRole '{"clerkUserId":"user_xxx","role":"admin"}'
 ```
 
 Optional demo data (three neighbors, four tools, one pending request, one overdue loan):

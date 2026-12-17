@@ -82,15 +82,30 @@ export const setTrustedLender = mutation({
  * Role changes are internal: they cannot be called from a browser, only from
  * the Convex dashboard or CLI, e.g.
  *   npx convex run users:setRole '{"email":"you@example.com","role":"admin"}'
+ *   npx convex run users:setRole '{"clerkUserId":"user_123","role":"admin"}'
+ * The Clerk user id works even when the session token carries no email claim.
  */
 export const setRole = internalMutation({
-  args: { email: v.string(), role: v.union(v.literal("admin"), v.literal("user")) },
-  handler: async (ctx, { email, role }) => {
-    const target = await ctx.db
-      .query("users")
-      .withIndex("by_email", (q) => q.eq("email", email.toLowerCase()))
-      .first();
-    if (!target) throw new Error(`No user with email ${email}. Sign in once first.`);
+  args: {
+    email: v.optional(v.string()),
+    clerkUserId: v.optional(v.string()),
+    role: v.union(v.literal("admin"), v.literal("user")),
+  },
+  handler: async (ctx, { email, clerkUserId, role }) => {
+    if (!email && !clerkUserId) throw new Error("Pass email or clerkUserId.");
+    let target = null;
+    if (email) {
+      target = await ctx.db
+        .query("users")
+        .withIndex("by_email", (q) => q.eq("email", email.toLowerCase()))
+        .first();
+    }
+    if (!target && clerkUserId) {
+      const suffix = `|${clerkUserId}`;
+      const all = await ctx.db.query("users").collect();
+      target = all.find((u) => u.tokenIdentifier.endsWith(suffix)) ?? null;
+    }
+    if (!target) throw new Error("No matching user. Sign in once first.");
     await ctx.db.patch(target._id, { role });
     return target._id;
   },
